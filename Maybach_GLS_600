@@ -87,8 +87,11 @@ EdgeSpeed = 25,
 CamberDegPerStud = 5,
 BounceHz = 0.95,
 -- V8 de SUV off-road. O script usa o primeiro que carregar; os outros são reserva
-EngineSoundIds = { 661280572, 338224404, 6667206432, 141268701 },
-IdleSoundIds = { 661280572, 338224404, 6667206432, 141268701 },
+EngineSoundIds = { 661280572, 338224404, 6667206432, 141268701 }, -- só toca com o carro em movimento
+-- marcha lenta (carro parado): IDs da Creator Store escolhidos pelo nome, ainda não ouvidos no jogo.
+-- 188345984 "V8 idle", 917143654 "Dodge Demon engine idle (loop)",
+-- 588328269 "Engine Idle", 123266347265914 "car_idle_loop"
+IdleSoundIds = { 188345984, 917143654, 588328269, 123266347265914 },
 StartSoundIds = {}, -- coloque aqui o ID de um som de partida, se quiser
 TireSoundIds = {}, -- coloque aqui o ID de um som de pneu na terra, se tiver
 BrakeSoundIds = { 9059685417, 4421207506, 444542087 },
@@ -909,10 +912,10 @@ local growl = Instance.new("DistortionSoundEffect")
 growl.Level = 0.2
 growl.Parent = engineSound
 dash.idleSound = loadSound("marcha lenta", CONFIG.IdleSoundIds, true)
-tone(dash.idleSound, 7, 0, -8)
+tone(dash.idleSound, 3, 0, -3)
 dash.startSound = loadSound("partida", CONFIG.StartSoundIds, false)
 dash.startSound.Volume = 0.8
-local tires = CONFIG.TireSoundIds[1] and CONFIG.TireSoundIds or CONFIG.IdleSoundIds
+local tires = CONFIG.TireSoundIds[1] and CONFIG.TireSoundIds or CONFIG.EngineSoundIds
 dash.tireSound = loadSound("pneus", tires, true)
 dash.tireSound.Volume = 0
 if not CONFIG.TireSoundIds[1] then
@@ -2492,14 +2495,18 @@ if driver then
 local revs = math.clamp(
 (gearbox.rpm - CONFIG.IdleRpm) / (CONFIG.RedlineRpm - CONFIG.IdleRpm), 0, 1)
 local working = math.clamp(revs * 2.2 + math.abs(speed) / 60, 0, 1)
+-- 0 com o carro parado, 1 a partir de 8.5 studs/s
+local moving = math.clamp((math.abs(speed) - 0.5) / 8, 0, 1)
 engineSound.PlaybackSpeed = 0.8 + 1.1 * revs
-engineSound.Volume = 0.15 + 0.5 * working
-dash.idleSound.PlaybackSpeed = 0.6 + 0.4 * revs
-dash.idleSound.Volume = 0.55 * (1 - working)
+engineSound.Volume = moving * (0.15 + 0.5 * working)
+dash.idleSound.PlaybackSpeed = 1 + 0.15 * revs
+dash.idleSound.Volume = 0.55 * (1 - moving * working)
 dash.tireSound.PlaybackSpeed = 0.35 + 0.4 * math.min(math.abs(speed) / 150, 1)
 dash.tireSound.Volume = airborne and 0 or 0.6 * math.min(math.abs(speed) / 90, 1)
 for _, sound in ipairs({ engineSound, dash.idleSound, dash.tireSound }) do
-if sound.IsLoaded and not sound.IsPlaying then
+if sound ~= dash.idleSound and moving == 0 then
+sound:Stop()
+elseif sound.IsLoaded and not sound.IsPlaying then
 sound:Play()
 end
 end
@@ -3724,8 +3731,8 @@ music.Name = "RadioDoCarro"
 music.Looped = true
 music.Volume = 0.8
 music.RollOffMode = Enum.RollOffMode.InverseTapered
-music.RollOffMinDistance = 12
-music.RollOffMaxDistance = 120
+music.RollOffMinDistance = 30
+music.RollOffMaxDistance = 300
 music.Parent = promptPart
 local radioButton = makeButton("radio", "♫ RÁDIO", 14, purple, rounded, Vector2.new(1, 0),
 UDim2.new(1, -16, 0.16, 100), pill)
@@ -3870,16 +3877,24 @@ end)
 radioButton.Activated:Connect(function()
 panel.Visible = not panel.Visible
 end)
-dash.toggleRadio = function()
-panel.Visible = not panel.Visible
+dash.openRadio = function()
+panel.Visible = true
+end
+dash.radioPlaying = function()
+return music.IsPlaying
 end
 local function clock(seconds)
 return string.format("%d:%02d", math.floor(seconds / 60), math.floor(seconds % 60))
 end
+local wasDriving = false
 RunService.Heartbeat:Connect(function()
-if not driver then
+local driving = driver ~= nil
+-- fecha só no momento em que sai do carro; fora dele o painel pode ser reaberto pelo celular
+if wasDriving and not driving then
 panel.Visible = false
-elseif panel.Visible then
+end
+wasDriving = driving
+if panel.Visible then
 timeLabel.Text = clock(music.TimePosition) .. " / " .. clock(music.TimeLength)
 end
 end)
@@ -4514,13 +4529,12 @@ end
 end)
 end)
 tile(grid, "Rádio", function()
-return false, "Só dentro do carro"
+local on = dash.radioPlaying ~= nil and dash.radioPlaying()
+return on, on and "Tocando" or "Abrir rádio"
 end, function()
-if driver and dash.toggleRadio then
+if dash.openRadio then
 panel.Visible = false
-dash.toggleRadio()
-else
-say("Entre no carro para usar o rádio")
+dash.openRadio()
 end
 end)
 tile(grid, "Chamar carro", function()
@@ -4796,7 +4810,7 @@ dash.window = windows.progress
 end
 if dash.remoteEngine and not driver then
 dash.idleSound.Volume = 0.45
-dash.idleSound.PlaybackSpeed = 0.9
+dash.idleSound.PlaybackSpeed = 1
 if dash.idleSound.IsLoaded and not dash.idleSound.IsPlaying then
 dash.idleSound:Play()
 end
